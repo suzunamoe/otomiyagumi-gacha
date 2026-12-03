@@ -1,7 +1,17 @@
 {
   "version": 1,
   "channels": [
-    {"id":"demo","name":"カプセルタウン / 架空ユーザーのデモ","demo":true,"cache":"data/demo.json"},
-    {"id":"lillil_0","name":"音宮 りる🔔*","demo":false,"cache":null}
+    {
+      "id": "demo",
+      "name": "カプセルタウン / 架空ユーザーのデモ",
+      "demo": true,
+      "cache": "data/demo.json"
+    },
+    {
+      "id": "lillil_0",
+      "name": "音宮 りる🔔*",
+      "demo": false,
+      "cache": "data/lillil_0-1796313297745.json"
+    }
   ]
 }
