@@ -16,13 +16,14 @@ if(params.has('access_token')){
   if(!validState){status('認証を開始した状態と一致しません。下のボタンから認証をやり直してください。');}
   else if(params.get('token_type')?.toLowerCase()!=='bearer'||!token||token.length>4096||/\s/.test(token)){status('認証応答を確認できませんでした。もう一度認証してください。');}
   else{accessToken=token;$('start').hidden=true;$('received').hidden=false;status('認証が完了しました。トークンは表示しません。');setTimeout(()=>{if(accessToken)forget();},Math.min(Math.max(Number(params.get('expires_in'))||300,1),300)*1000);}
-}else if(params.has('error')||new URLSearchParams(originalSearch).has('error')||new URLSearchParams(originalSearch).get('result')==='denied'){status('認証がキャンセルされたか、許可されませんでした。設定を確認してもう一度お試しください。');}
+}else if(params.has('error')||params.get('result')==='denied'||new URLSearchParams(originalSearch).has('error')||new URLSearchParams(originalSearch).get('result')==='denied'){status('認証がキャンセルされたか、許可されませんでした。設定を確認してもう一度お試しください。');}
 else if(new URLSearchParams(originalSearch).has('code')){status('認可コード方式の応答を受け取りました。このページはトークン直接取得方式専用です。登録アプリと認証方式を確認してください。コードは保存していません。');}
 // Drop the parameter container's copy too. Only the in-memory token above is retained.
 params.delete('access_token');params.delete('code');
 originalHash='';originalSearch='';
+$('client-id').addEventListener('input',()=>status(''));
 $('authorize').addEventListener('click',()=>{
- const id=$('client-id').value.trim();if(!/^[a-zA-Z0-9_-]{5,200}$/.test(id)){status('公開 Client ID を確認してください。Client Secret は入力しないでください。');return;}
+ const id=$('client-id').value.trim();if(!/^[a-zA-Z0-9._-]{5,200}$/.test(id)){status('公開 Client ID を確認してください。Client Secret は入力しないでください。');return;}
  try{
   const bytes=crypto.getRandomValues(new Uint8Array(32));const value=Array.from(bytes,b=>b.toString(16).padStart(2,'0')).join('');sessionStorage.setItem(stateKey,JSON.stringify({value,createdAt:Date.now()}));
   const url=new URL('https://apiv2.twitcasting.tv/oauth2/authorize');url.searchParams.set('client_id',id);url.searchParams.set('response_type','token');url.searchParams.set('state',value);window.location.assign(url.href);
