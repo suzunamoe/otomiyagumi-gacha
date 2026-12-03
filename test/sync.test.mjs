@@ -1,5 +1,5 @@
 import test from 'node:test';import assert from 'node:assert/strict';import {mkdtemp,readFile,writeFile,readdir,rm} from 'node:fs/promises';import os from 'node:os';import path from 'node:path';import {pathToFileURL} from 'node:url';
-import {fetchSupporters,writePublicCache,syncSupporters} from '../scripts/sync-supporters.mjs';
+import {fetchSupporters,writePublicCache,syncSupporters,runSync} from '../scripts/sync-supporters.mjs';
 const rows=(count,start=0)=>Array.from({length:count},(_,i)=>({id:`p${start+i}`,name:`架空${i}`,image:'https://example.test/a.png'}));
 const response=(supporters,status=200)=>({ok:status>=200&&status<300,status,json:async()=>({supporters})});
 test('mocked pagination uses official request shape, >=2100ms start spacing, dedupe',async()=>{
@@ -31,4 +31,66 @@ test('publishing points manifest only to complete sanitized file; failed manifes
   await assert.rejects(writePublicCache(cache,{directory,nonce:'test-2',io}),/previous manifest preserved/);
   assert.equal(await readFile(new URL('channels.json',directory),'utf8'),before);assert.equal((await readdir(dir)).some(x=>x.includes('test-2')),false);
  }finally{await rm(dir,{recursive:true,force:true});}
+});
+
+const secretMarker='FAKE_SECRET_DO_NOT_LOG';
+async function diagnostic(syncImpl){
+ const logs=[];const exitCode=await runSync({syncImpl,log:message=>logs.push(message),errorLog:message=>logs.push(message)});
+ assert.equal(exitCode,1);assert.equal(logs.length,1);assert.equal(logs[0].includes(secretMarker),false);return logs[0];
+}
+const noWait=async()=>{};
+test('operator diagnostics distinguish HTTP statuses without exposing API details or writing files',async()=>{
+ for(const [status,hint,attempts] of [[401,'renew the access token',1],[403,'Read Only permission',1],[429,'retry later',3],[503,'retry later',3],[400,'request requirements',1]]){
+  let calls=0,writes=0;
+  const output=await diagnostic(()=>syncSupporters({token:'FAKE',sleepImpl:noWait,fetchImpl:async()=>{calls++;return {...response([],status),statusText:secretMarker,body:secretMarker,json:async()=>{throw Error(secretMarker);}};},io:{readFile:async()=>{writes++;}}}));
+  assert.match(output,new RegExp(`http/HTTP_${status} phase=fetch offset=0`));assert.ok(output.includes(hint));assert.equal(calls,attempts);assert.equal(writes,0);
+ }
+});
+
+test('network and TLS diagnostics allowlist known codes and never emit raw exception details',async()=>{
+ for(const [error,expected] of [
+  [Object.assign(Error(secretMarker),{cause:{code:'ENOTFOUND',message:secretMarker}}),'network/ENOTFOUND'],
+  [Object.assign(Error(secretMarker),{cause:{code:'CERT_HAS_EXPIRED',message:secretMarker}}),'tls/CERT_HAS_EXPIRED'],
+  [Object.assign(Error(secretMarker),{code:secretMarker}),'network/NETWORK_FAILED'],
+  [Object.assign(Error(secretMarker),{name:'TimeoutError'}),'network/TIMEOUT'],
+ ]){
+  let calls=0;const output=await diagnostic(()=>fetchSupporters({token:'FAKE',sleepImpl:noWait,fetchImpl:async()=>{calls++;throw error;}}));
+  assert.ok(output.includes(expected));assert.match(output,/phase=fetch offset=0/);assert.equal(calls,3);
+ }
+});
+
+test('response JSON, supporter normalization, empty results and late-page errors have safe diagnostics',async()=>{
+ const cases=[
+  [{ok:true,status:200,json:async()=>{throw Error(secretMarker);}},'INVALID_JSON'],
+  [{ok:true,status:200,json:async()=>({supporters:secretMarker})},'INVALID_RESPONSE'],
+  [response([{id:'../invalid',name:secretMarker}]),'INVALID_SUPPORTERS'],
+  [response([]),'EMPTY_SUPPORTERS'],
+ ];
+ for(const [result,code] of cases){const output=await diagnostic(()=>fetchSupporters({token:'FAKE',fetchImpl:async()=>result}));assert.ok(output.includes(`schema/${code} phase=response offset=0`));}
+ let calls=0,writes=0;const output=await diagnostic(()=>syncSupporters({token:'FAKE',sleepImpl:noWait,fetchImpl:async()=>++calls===1?response(rows(20)):response([],401),io:{readFile:async()=>{writes++;}}}));
+ assert.match(output,/HTTP_401 phase=fetch offset=20/);assert.equal(writes,0);
+});
+
+test('filesystem diagnostics identify read and write phases using only known codes',async()=>{
+ const manifest=JSON.stringify({version:1,channels:[{id:'lillil_0',name:'test',cache:null}]}),cache={channel:'lillil_0',supporters:rows(1)};
+ for(const [phase,code] of [['manifest-read','ENOENT'],['directory-create','EACCES'],['cache-write','ENOSPC'],['manifest-write','EROFS'],['cache-rename','EBUSY'],['manifest-rename','EPERM'],['cache-write',secretMarker]]){
+  let writes=0,renames=0;const injected=()=>{throw Object.assign(Error(secretMarker),{code,path:secretMarker});};
+  const io={readFile:async()=>phase==='manifest-read'?injected():manifest,mkdir:async()=>{if(phase==='directory-create')injected();},writeFile:async()=>{writes++;if((phase==='cache-write'&&writes===1)||(phase==='manifest-write'&&writes===2))injected();},rename:async()=>{renames++;if((phase==='cache-rename'&&renames===1)||(phase==='manifest-rename'&&renames===2))injected();},unlink:async()=>{}};
+  const output=await diagnostic(()=>writePublicCache(cache,{io,nonce:'test'}));
+  assert.ok(output.includes(`filesystem/${code===secretMarker?'FS_FAILED':code} phase=${phase}`));assert.match(output,/previous manifest preserved/);
+ }
+ for(const text of [secretMarker,JSON.stringify({channels:null}),JSON.stringify({channels:[null]})]){
+  const output=await diagnostic(()=>writePublicCache(cache,{io:{readFile:async()=>text},nonce:'test'}));assert.match(output,/schema\/INVALID_MANIFEST phase=manifest-read/);
+ }
+ const output=await diagnostic(()=>writePublicCache({channel:'lillil_0',supporters:[]},{nonce:'test'}));assert.match(output,/schema\/EMPTY_CACHE phase=cache-validation/);
+});
+
+test('invalid token input fails before fetch and unknown runner errors use a fixed fallback',async()=>{
+ for(const token of ['',`Bearer ${secretMarker}`,`abc\n${secretMarker}`,`abc\u0000${secretMarker}`,'a'.repeat(4097)]){
+  let calls=0;const output=await diagnostic(()=>fetchSupporters({token,fetchImpl:async()=>{calls++;throw Error(secretMarker);}}));
+  assert.match(output,/input\/TOKEN_(REQUIRED|FORMAT_INVALID) phase=configuration/);assert.equal(calls,0);
+ }
+ const output=await diagnostic(async()=>{throw Object.assign(Error(`TWITCASTING_ACCESS_TOKEN ${secretMarker}`),{code:secretMarker,category:secretMarker});});
+ assert.match(output,/unknown\/UNKNOWN phase=unknown/);
+ let received;await fetchSupporters({token:' FAKE \n',limit:1,fetchImpl:async(_url,init)=>{received=init.headers.Authorization;return response(rows(1));}});assert.equal(received,'Bearer FAKE');
 });
