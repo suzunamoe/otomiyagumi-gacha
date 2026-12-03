@@ -1,5 +1,5 @@
 import test from 'node:test';import assert from 'node:assert/strict';
-import {CollectionStore,DrawEngine,rarityAt,normalizeCache,parseJSON,importSupporters,safeImage,collectionCards,validateCollection} from '../lib/core.mjs';
+import {CollectionStore,DrawEngine,rarityAt,normalizeCache,normalizeSupporter,validId,parseJSON,importSupporters,safeImage,collectionCards,validateCollection} from '../lib/core.mjs';
 const person={id:'a',name:'もち',image:'assets/avatars/avatar-01.svg'};
 const memory=()=>{const map=new Map();return {getItem:k=>map.get(k)||null,setItem:(k,v)=>map.set(k,v)};};
 test('draw persists all ten results once; repeated activation reuses same committed result',()=>{
@@ -41,4 +41,54 @@ test('safe import strips unknown fields, deduplicates, binds API data and reject
 test('malformed stored counts are not trusted, oversized counts are rejected',()=>{
  const store=new CollectionStore({getItem:()=>'{bad',setItem(){}},'demo');assert.equal(store.load().total,0);assert.ok(store.warning);
  assert.throws(()=>validateCollection({version:1,channel:'demo',counts:{'a~normal':-1}},'demo'));
+});
+
+test('stable provider IDs survive cache, draw, reload and collection export/import without current supporters',()=>{
+ for(const id of ['c:fake.user','f:123412341124','ig:fake.user','f:架空ユーザー','c:e\u0301','123456789','c:secret_cat','g:token_fan','c:password_fan']){
+  const cache=normalizeCache({channel:'lillil_0',supporters:[{id,name:'架空',screen_id:'changing-screen-name'}]});
+  assert.equal(cache.supporters[0].id,id);
+  const storage=memory(),store=new CollectionStore(storage,'lillil_0');store.load();
+  assert.equal(new DrawEngine(store,cache.supporters,()=>0).draw(1)[0].id,id);
+  const reloaded=new CollectionStore(storage,'lillil_0');reloaded.load();
+  const imported=new CollectionStore(memory(),'lillil_0');imported.import(parseJSON(JSON.stringify(reloaded.value)));
+  assert.equal(imported.value.counts[`${id}~normal`],1);
+  assert.equal(imported.value.people[id].id,id);
+  assert.equal(collectionCards(imported.value,[])[0].id,id);
+ }
+ assert.equal(normalizeSupporter({id:123456789,name:'架空'}).id,'123456789');
+});
+
+test('opaque collection map keys never exempt schema fields or nested arbitrary maps',()=>{
+ const collection={version:1,channel:'lillil_0',counts:{'c:secret_cat~normal':1},people:{'c:secret_cat':{id:'c:secret_cat',name:'架空'}}};
+ const reject=input=>assert.throws(()=>validateCollection(parseJSON(JSON.stringify(input)),'lillil_0'));
+ for(const field of ['access_token','client_secret','password']){
+  reject({...collection,[field]:'FAKE_TEST_ONLY'});
+  reject({...collection,people:{'c:secret_cat':{...collection.people['c:secret_cat'],[field]:'FAKE_TEST_ONLY'}}});
+  reject({...collection,people:{'c:secret_cat':{...collection.people['c:secret_cat'],extra:{[field]:'FAKE_TEST_ONLY'}}}});
+  reject({...collection,extra:{people:{[field]:'FAKE_TEST_ONLY'}}});
+  reject({...collection,counts:{[field]:1}});
+  reject({...collection,people:{[field]:'FAKE_TEST_ONLY'}});
+ }
+ for(const counts of [{'../secret~normal':1},{'c:secret~normal~rare':1},{'c:secret~unknown':1},{'c:secret~normal':-1},{'c:secret~normal':{password:'FAKE_TEST_ONLY'}}])reject({...collection,counts});
+ for(const id of ['../secret','__proto__','prototype','constructor'])reject({...collection,people:{[id]:{id,name:'架空'}}});
+ for(const field of ['counts','people'])for(const key of ['__proto__','prototype','constructor'])reject({...collection,[field]:{[key]:{id:key,name:'架空'}}});
+ assert.throws(()=>parseJSON(JSON.stringify({nested:collection})),/認証/);
+ assert.equal({}.polluted,undefined);
+});
+
+test('identifiers reject reserved keys, collection delimiters, whitespace, controls and paths',()=>{
+ for(const id of ['__proto__','prototype','constructor','.','..','a~normal','../x','a/b','a\\b','a b','a\n','a\u0000','a\u007f','a\u200b','x'.repeat(257)]){
+  assert.equal(validId(id),false);
+  assert.throws(()=>normalizeCache({channel:'lillil_0',supporters:[{id,name:'架空'}]}),/ID/);
+ }
+ assert.equal({}.polluted,undefined);
+});
+
+test('cosmetic missing or blank names fall back without replacing stable identity',()=>{
+ for(const name of [undefined,null,'','  '])assert.deepEqual(normalizeSupporter({id:'c:stable',name,screen_id:' visible '}),{id:'c:stable',name:'visible',image:'assets/avatars/fallback.svg'});
+ for(const screen_id of [undefined,null,'','  '])assert.equal(normalizeSupporter({id:'f:架空',name:' ',screen_id}).name,'f:架空');
+ for(const field of ['name','screen_id'])for(const value of [42,{},[],false])assert.throws(()=>normalizeSupporter({id:'c:stable',name:'valid',[field]:value}),/表示名/);
+ const longId='c:'+ 'a'.repeat(254),fallback=normalizeSupporter({id:longId,name:null});
+ assert.equal(normalizeSupporter(fallback).name,longId);
+ for(const row of [null,[],{user:null},{user:[]},{user:'invalid'}])assert.throws(()=>normalizeSupporter(row),/形式/);
 });

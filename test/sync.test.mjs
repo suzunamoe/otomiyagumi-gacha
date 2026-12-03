@@ -94,3 +94,25 @@ test('invalid token input fails before fetch and unknown runner errors use a fix
  assert.match(output,/unknown\/UNKNOWN phase=unknown/);
  let received;await fetchSupporters({token:' FAKE \n',limit:1,fetchImpl:async(_url,init)=>{received=init.headers.Authorization;return response(rows(1));}});assert.equal(received,'Bearer FAKE');
 });
+
+test('mocked provider-prefixed supporters produce an exact sanitized public cache',async()=>{
+ const writes=new Map(),manifest=JSON.stringify({version:1,channels:[{id:'lillil_0',name:'架空',cache:null}]});
+ let calls=0;
+ const io={readFile:async()=>manifest,mkdir:async()=>{},writeFile:async(url,text)=>writes.set(String(url),text),rename:async(from,to)=>{writes.set(String(to),writes.get(String(from)));writes.delete(String(from));},unlink:async()=>{}};
+ const supporters=[{id:'c:fake.user',name:'',screen_id:'display'},{id:'f:架空ユーザー',name:null}];
+ const result=await syncSupporters({token:'FAKE',nonce:'prefixed-test',io,fetchImpl:async()=>{calls++;return response(supporters);}});
+ assert.equal(calls,1);assert.equal(result.count,2);
+ const published=JSON.parse([...writes.entries()].find(([url])=>url.endsWith('/lillil_0-prefixed-test.json'))[1]);
+ assert.deepEqual(published.supporters.map(({id,name})=>({id,name})),[{id:'c:fake.user',name:'display'},{id:'f:架空ユーザー',name:'f:架空ユーザー'}]);
+});
+
+test('schema diagnostics report only a fixed field and page-relative row number',async()=>{
+ for(const [bad,field] of [[{id:`../${secretMarker}`,name:'架空'},'id'],[{id:'c:fake',name:{value:secretMarker}},'name'],[{user:secretMarker},'row']]){
+  let calls=0,writes=0;
+  const output=await diagnostic(()=>syncSupporters({token:'FAKE',sleepImpl:noWait,fetchImpl:async()=>++calls===1?response(rows(20)):response([rows(1)[0],bad]),io:{readFile:async()=>{writes++;}}}));
+  assert.match(output,new RegExp(`schema/INVALID_SUPPORTERS phase=response offset=20 field=${field} row=1`));
+  assert.equal(writes,0);
+ }
+ const output=await diagnostic(()=>fetchSupporters({token:'FAKE',fetchImpl:async()=>response([{id:'c:fake',name:'架空',access_token:secretMarker}])}));
+ assert.match(output,/INVALID_SUPPORTERS/);assert.doesNotMatch(output,/field=|row=/);
+});

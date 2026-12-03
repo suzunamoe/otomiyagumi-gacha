@@ -1,13 +1,15 @@
 import {readFile,writeFile,rename,unlink,mkdir} from 'node:fs/promises';
 import {pathToFileURL} from 'node:url';
-import {normalizeCache,parseJSON,TARGET} from '../lib/core.mjs';
+import {normalizeCache,parseJSON,TARGET,supporterValidationDetails} from '../lib/core.mjs';
 const API=`https://apiv2.twitcasting.tv/users/${TARGET}/supporters`;
 const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 const diagnostics=new WeakMap();
 const fallback='Sync failed [unknown/UNKNOWN phase=unknown]. Existing published data was not intentionally replaced. Check authorization, API availability and local file permissions.';
-function failure(category,code,phase,message,offset){
+function failure(category,code,phase,message,offset,detail){
   const error=new Error(message);
-  diagnostics.set(error,`Sync failed [${category}/${code} phase=${phase}${Number.isInteger(offset)?` offset=${offset}`:''}]. ${message}`);
+  const field=['id','name','row'].includes(detail?.field)?detail.field:null;
+  const row=Number.isInteger(detail?.rowIndex)&&detail.rowIndex>=0?detail.rowIndex:null;
+  diagnostics.set(error,`Sync failed [${category}/${code} phase=${phase}${Number.isInteger(offset)?` offset=${offset}`:''}${field?` field=${field}`:''}${row!==null?` row=${row}`:''}]. ${message}`);
   return error;
 }
 export function formatSyncError(error){return diagnostics.get(error)||fallback;}
@@ -45,7 +47,7 @@ export async function fetchSupporters({token,limit=10000,fetchImpl=fetch,sleepIm
     const url=new URL(API);url.searchParams.set('offset',String(offset));url.searchParams.set('limit',String(pageSize));url.searchParams.set('sort','new');
     const payload=await request(url.href);
     if(!Array.isArray(payload?.supporters)||payload.supporters.length>pageSize)throw failure('schema','INVALID_RESPONSE','response','Unexpected API response schema; check API compatibility. No cache changed.',offset);
-    let cache;try{cache=normalizeCache({channel:TARGET,supporters:payload.supporters});}catch{throw failure('schema','INVALID_SUPPORTERS','response','Invalid supporter schema or ID; check API compatibility. No cache changed.',offset);}
+    let cache;try{cache=normalizeCache({channel:TARGET,supporters:payload.supporters});}catch(error){throw failure('schema','INVALID_SUPPORTERS','response','Invalid supporter schema or ID; check API compatibility. No cache changed.',offset,supporterValidationDetails(error));}
     for(const person of cache.supporters)unique.set(person.id,person);
     offset+=payload.supporters.length;
     if(payload.supporters.length<pageSize){partial=false;break;}
