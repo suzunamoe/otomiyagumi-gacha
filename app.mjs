@@ -10,14 +10,14 @@ function notice(message){$('notice').textContent=message;$('notice').hidden=!mes
 function announce(message){$('data-message').textContent=message;}
 function image(src,name){const img=document.createElement('img');img.src=safeImage(src);img.alt=name;img.loading='lazy';img.referrerPolicy='no-referrer';img.addEventListener('error',()=>{if(!img.src.endsWith('/assets/avatars/fallback.svg'))img.src='assets/avatars/fallback.svg';},{once:true});return img;}
 async function readPublic(path){const res=await fetch(path,{cache:'no-cache'});if(!res.ok)throw new Error('公開データを取得できません。');return parseJSON(await res.text());}
-async function loadChannel(channel){
+async function loadChannel(channel,publicManifest){
   const generation=++channelGeneration;
   state.channel=channel;$('draw-one').disabled=true;$('draw-ten').disabled=true;$('data-open').disabled=true;notice('');
   let cache=null;let warning='';
   try{const raw=storage.getItem(`caspon:cache:v1:${channel}`);if(raw)cache=normalizeCache(parseJSON(raw),{expectedChannel:channel,allowDemo:channel==='demo'});}catch{warning='保存した公開データを読めませんでした。';}
   if(!cache){
     try{
-      const manifest=await readPublic('data/channels.json');
+      const manifest=publicManifest||await readPublic('data/channels.json');
       const entry=manifest.channels?.find(x=>x.id===channel);
       if(entry?.cache){if(!/^data\/[a-z0-9_-]+\.json$/.test(entry.cache))throw new Error('公開キャッシュのパスが正しくありません。');cache=normalizeCache(await readPublic(entry.cache),{expectedChannel:channel,allowDemo:channel==='demo'});}
     }catch{warning='公開キャッシュを読み込めませんでした。ネットワークを確認して再読み込みしてください。';}
@@ -56,6 +56,7 @@ function makeCard(card,index=0){
   const meta=document.createElement('div');meta.className='card-meta';const label=document.createElement('span');label.textContent=rarity.name;const count=document.createElement('b');count.textContent=`×${card.count}`;meta.append(label,count);el.append(name,meta);return el;
 }
 function renderCollection(){
+  if(!state.cache||!state.store)return;
   const cache=state.cache,collection=state.store.value;
   const known=cache.supporters.filter(p=>personCount(collection,p.id)>0).length;
   $('completion').replaceChildren(document.createTextNode(String(known)),Object.assign(document.createElement('span'),{textContent:`/${cache.supporters.length}`}));
@@ -89,7 +90,7 @@ function playSound(kind){
   }catch{state.sound=false;$('sound').setAttribute('aria-pressed','false');$('sound').querySelector('span').textContent='OFF';}
 }
 function draw(amount){
-  if(state.engine.active)return;
+  if(!state.engine||state.engine.active)return;
   try{
     const cards=state.engine.draw(amount);renderCollection();
     $('results-grid').className=`results-grid${amount===1?' single':''}`;
@@ -125,7 +126,7 @@ $('skip-reveal').addEventListener('click',()=>finishReveal(true));$('results-don
 document.querySelectorAll('[data-close]').forEach(button=>button.addEventListener('click',()=>closeDialog(button.dataset.close)));
 document.querySelectorAll('dialog').forEach(dialog=>{dialog.addEventListener('cancel',event=>{event.preventDefault();closeDialog(dialog.id);});dialog.addEventListener('click',event=>{if(event.target===dialog){const r=dialog.getBoundingClientRect();if(event.clientX<r.left||event.clientX>r.right||event.clientY<r.top||event.clientY>r.bottom)closeDialog(dialog.id);}});});
 $('sound').addEventListener('click',()=>{state.sound=!state.sound;$('sound').setAttribute('aria-pressed',String(state.sound));$('sound').setAttribute('aria-label',`サウンドを${state.sound?'オフ':'オン'}にする`);$('sound').querySelector('span').textContent=state.sound?'ON':'OFF';if(state.sound)playSound('draw');});
-$('help-open').addEventListener('click',()=>{ $('info-content').innerHTML='<h2>ひとまわしの、わくわく。</h2><p>「1回まわす」か「10回まわす」を押して、カプセルをひらこう。カードは自動でコレクションに保存されます。</p><ul><li>無料で何度でも。ログインもお支払いも不要です。</li><li>同じカードが出たら、枚数がふえます。</li><li>チャンネルごとに、別のコレクションになります。</li><li>保存はこのブラウザーだけ。データ管理からバックアップできます。</li></ul><p>初期表示はすべて架空のデモです。実チャンネルは、公開サポーターデータの準備後に遊べます。抽選の対象はキャッシュに収録されたサポーターです。</p>';openDialog('info-dialog');});
+$('help-open').addEventListener('click',()=>{ $('info-content').innerHTML='<h2>ひとまわしの、わくわく。</h2><p>「1回まわす」か「10回まわす」を押して、カプセルをひらこう。カードは自動でコレクションに保存されます。</p><ul><li>無料で何度でも。ログインもお支払いも不要です。</li><li>同じカードが出たら、枚数がふえます。</li><li>チャンネルごとに、別のコレクションになります。</li><li>保存はこのブラウザーだけ。データ管理からバックアップできます。</li></ul><p>公開サポーターデータがある場合は実チャンネルで始まります。架空ユーザーのデモにも切り替えられます。抽選の対象はキャッシュに収録されたサポーターです。</p>';openDialog('info-dialog');});
 $('odds-open').addEventListener('click',()=>{$('info-content').innerHTML='<h2>きらめきは、3種類。</h2><p>アイコンは全員同じ確率で抽選。そのあと、独立にカードの見た目を抽選します。</p><table class="odds-table"><tbody><tr><td>○ ミルキー</td><td>70%</td></tr><tr><td>✧ ソーダ</td><td>25%</td></tr><tr><td>✦ オーロラ</td><td>5%</td></tr></tbody></table><p>レア度はカードの演出で、人の価値や人気を表すものではありません。10回も1回ずつと同じ確率。確定枠や天井はありません。毎回独立した抽選なので、同じカードも出ます。</p>';openDialog('info-dialog');});
 $('data-open').addEventListener('click',()=>{announce('');openDialog('data-dialog');});
 $('export-collection').addEventListener('click',()=>download(state.store.value,`caspon-${state.channel}-collection.json`));
@@ -134,4 +135,12 @@ $('import-collection').addEventListener('change',event=>importFile(event.target,
 $('reset-collection').addEventListener('click',()=>{if(!window.confirm(`「${state.channel==='demo'?'架空ユーザーのデモ':'@'+state.channel}」のコレクションだけをリセットします。元には戻せません。続けますか？`))return;try{state.store.reset();renderCollection();announce('選択中のコレクションをリセットしました。');}catch(error){announce(error.message);}});
 document.querySelectorAll('.filter').forEach(button=>button.addEventListener('click',()=>{state.filter=button.dataset.filter;document.querySelectorAll('.filter').forEach(b=>{b.classList.toggle('active',b===button);b.setAttribute('aria-pressed',String(b===button));});renderCollection();}));
 $('search').addEventListener('input',renderCollection);
-await loadChannel('demo');
+$('draw-one').disabled=true;$('draw-ten').disabled=true;$('data-open').disabled=true;
+let initialManifest;
+try{initialManifest=await readPublic('data/channels.json');}catch{}
+// A channel chosen while the manifest was loading takes precedence.
+if(channelGeneration===0){
+  const initialChannel=Array.isArray(initialManifest?.channels)&&initialManifest.channels.some(entry=>entry?.id===TARGET&&entry.cache)?TARGET:'demo';
+  $('channel').value=initialChannel;
+  await loadChannel(initialChannel,initialManifest);
+}
