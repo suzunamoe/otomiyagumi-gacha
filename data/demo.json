@@ -1,0 +1,129 @@
+{
+  "version": 1,
+  "channel": "demo",
+  "demo": true,
+  "fetchedAt": null,
+  "partial": false,
+  "supporters": [
+    {
+      "id": "demo-1",
+      "name": "もちねこ",
+      "image": "assets/avatars/avatar-01.svg"
+    },
+    {
+      "id": "demo-2",
+      "name": "そらまめ",
+      "image": "assets/avatars/avatar-02.svg"
+    },
+    {
+      "id": "demo-3",
+      "name": "うさぎのミミ",
+      "image": "assets/avatars/avatar-03.svg"
+    },
+    {
+      "id": "demo-4",
+      "name": "ラテくま",
+      "image": "assets/avatars/avatar-04.svg"
+    },
+    {
+      "id": "demo-5",
+      "name": "ほしのこ",
+      "image": "assets/avatars/avatar-05.svg"
+    },
+    {
+      "id": "demo-6",
+      "name": "すやすや",
+      "image": "assets/avatars/avatar-06.svg"
+    },
+    {
+      "id": "demo-7",
+      "name": "あめふり",
+      "image": "assets/avatars/avatar-07.svg"
+    },
+    {
+      "id": "demo-8",
+      "name": "ミントさん",
+      "image": "assets/avatars/avatar-08.svg"
+    },
+    {
+      "id": "demo-9",
+      "name": "ぽんた",
+      "image": "assets/avatars/avatar-09.svg"
+    },
+    {
+      "id": "demo-10",
+      "name": "おばけのピピ",
+      "image": "assets/avatars/avatar-10.svg"
+    },
+    {
+      "id": "demo-11",
+      "name": "こもれび",
+      "image": "assets/avatars/avatar-11.svg"
+    },
+    {
+      "id": "demo-12",
+      "name": "ゆずしお",
+      "image": "assets/avatars/avatar-12.svg"
+    },
+    {
+      "id": "demo-13",
+      "name": "うみくらげ",
+      "image": "assets/avatars/avatar-13.svg"
+    },
+    {
+      "id": "demo-14",
+      "name": "はなびより",
+      "image": "assets/avatars/avatar-14.svg"
+    },
+    {
+      "id": "demo-15",
+      "name": "こぐまパン",
+      "image": "assets/avatars/avatar-15.svg"
+    },
+    {
+      "id": "demo-16",
+      "name": "ももいろ",
+      "image": "assets/avatars/avatar-16.svg"
+    },
+    {
+      "id": "demo-17",
+      "name": "ねむいぬ",
+      "image": "assets/avatars/avatar-17.svg"
+    },
+    {
+      "id": "demo-18",
+      "name": "にじのわ",
+      "image": "assets/avatars/avatar-18.svg"
+    },
+    {
+      "id": "demo-19",
+      "name": "まるペン",
+      "image": "assets/avatars/avatar-19.svg"
+    },
+    {
+      "id": "demo-20",
+      "name": "きつねもち",
+      "image": "assets/avatars/avatar-20.svg"
+    },
+    {
+      "id": "demo-21",
+      "name": "ぷりん隊長",
+      "image": "assets/avatars/avatar-21.svg"
+    },
+    {
+      "id": "demo-22",
+      "name": "おとつぶ",
+      "image": "assets/avatars/avatar-22.svg"
+    },
+    {
+      "id": "demo-23",
+      "name": "シトロン",
+      "image": "assets/avatars/avatar-23.svg"
+    },
+    {
+      "id": "demo-24",
+      "name": "わたあめ",
+      "image": "assets/avatars/avatar-24.svg"
+    }
+  ]
+}

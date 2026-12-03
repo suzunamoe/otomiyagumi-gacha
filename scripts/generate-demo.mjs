@@ -1,0 +1,17 @@
+import {mkdir,writeFile} from 'node:fs/promises';
+const root=new URL('../',import.meta.url);
+const names=['もちねこ','そらまめ','うさぎのミミ','ラテくま','ほしのこ','すやすや','あめふり','ミントさん','ぽんた','おばけのピピ','こもれび','ゆずしお','うみくらげ','はなびより','こぐまパン','ももいろ','ねむいぬ','にじのわ','まるペン','きつねもち','ぷりん隊長','おとつぶ','シトロン','わたあめ'];
+const palettes=[['#e3daf7','#8a79b3','#3a3555'],['#cbe7c2','#7fba7b','#284d3c'],['#f6d5d4','#de9a9b','#693e54'],['#ead6b7','#c19b73','#594736'],['#d4e7ef','#76adc0','#28495e'],['#efdb9d','#d9b363','#665435']];
+await mkdir(new URL('assets/avatars/',root),{recursive:true});
+const supporters=[];
+for(let i=0;i<24;i++){
+ const [bg,fur,ink]=palettes[i%palettes.length];const type=i%6;
+ let ears=type===0?`<path d="m48 73 4-41 31 28m34 0 31-28 4 41" fill="${fur}" stroke="${ink}" stroke-width="4" stroke-linejoin="round"/>`:type===2?`<ellipse cx="73" cy="43" rx="15" ry="36" fill="${fur}" stroke="${ink}" stroke-width="4" transform="rotate(-10 73 43)"/><ellipse cx="126" cy="43" rx="15" ry="36" fill="${fur}" stroke="${ink}" stroke-width="4" transform="rotate(10 126 43)"/>`:type===3?`<circle cx="57" cy="61" r="23" fill="${fur}" stroke="${ink}" stroke-width="4"/><circle cx="143" cy="61" r="23" fill="${fur}" stroke="${ink}" stroke-width="4"/>`:type===1?`<circle cx="65" cy="65" r="24" fill="${fur}"/><circle cx="135" cy="65" r="24" fill="${fur}"/>`:'';
+ let face=type===5?`<path d="M44 132V91c0-37 25-59 56-59s56 22 56 59v57l-19-10-18 13-19-13-18 13-18-13-20 10z" fill="${fur}" stroke="${ink}" stroke-width="4" stroke-linejoin="round"/>`:`${ears}<ellipse cx="100" cy="104" rx="61" ry="57" fill="${fur}" stroke="${ink}" stroke-width="4"/>`;
+ const eyes=i%4===0?`<path d="m72 97 10 3-10 3m56-6-10 3 10 3" stroke="${ink}" stroke-width="4" fill="none" stroke-linecap="round"/>`:`<ellipse cx="77" cy="99" rx="4" ry="6" fill="${ink}"/><ellipse cx="123" cy="99" rx="4" ry="6" fill="${ink}"/>`;
+ const svg=`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200"><rect width="200" height="200" fill="${bg}"/><circle cx="166" cy="29" r="22" fill="#ffffff40"/><circle cx="22" cy="163" r="33" fill="#ffffff40"/><path d="M45 200c1-37 20-57 55-57s54 20 55 57" fill="${ink}" opacity=".8"/>${face}<ellipse cx="64" cy="117" rx="12" ry="7" fill="#faadb0" opacity=".7"/><ellipse cx="136" cy="117" rx="12" ry="7" fill="#faadb0" opacity=".7"/>${eyes}<path d="M94 115q6 10 12 0" fill="none" stroke="${ink}" stroke-width="3.5" stroke-linecap="round"/><path d="m95 108 5 4 5-4" fill="${ink}"/>${type===0?`<path d="m47 111 17 2m-17 6 17-2m72-4 17-2m-17 6 17 2" stroke="${ink}" stroke-width="2"/>`:''}<path d="m100 167 5 9 10 2-7 7 1 10-9-5-9 5 1-10-7-7 10-2z" fill="${bg}"/><path d="m25 30 3 7 7 3-7 3-3 7-3-7-7-3 7-3z" fill="#fff9"/></svg>`;
+ const image=`assets/avatars/avatar-${String(i+1).padStart(2,'0')}.svg`;await writeFile(new URL(image,root),svg);supporters.push({id:`demo-${i+1}`,name:names[i],image});
+}
+await writeFile(new URL('assets/avatars/fallback.svg',root),'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200"><rect width="200" height="200" fill="#d9ecdf"/><circle cx="100" cy="85" r="34" fill="#8ead9b"/><path d="M35 200v-14a65 65 0 0 1 130 0v14" fill="#8ead9b"/><text x="100" y="108" text-anchor="middle" font-family="sans-serif" font-size="58" fill="#fbf9f1">?</text></svg>');
+await writeFile(new URL('data/demo.json',root),JSON.stringify({version:1,channel:'demo',demo:true,fetchedAt:null,partial:false,supporters},null,2)+'\n');
+console.log('Created 24 original demo avatars and public demo cache.');
