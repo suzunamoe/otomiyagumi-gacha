@@ -4,6 +4,7 @@ import {normalizeCache,parseJSON,TARGET,supporterValidationDetails} from '../lib
 const API=`https://apiv2.twitcasting.tv/users/${TARGET}/supporters`;
 const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 const diagnostics=new WeakMap();
+const collectionSummaries=new WeakMap();
 const fallback='Sync failed [unknown/UNKNOWN phase=unknown]. Existing published data was not intentionally replaced. Check authorization, API availability and local file permissions.';
 function failure(category,code,phase,message,offset,detail){
   const error=new Error(message);
@@ -23,12 +24,13 @@ function networkFailure(error,offset){
 }
 function filesystemFailure(error,phase){return failure('filesystem',fsCodes.has(error?.code)?error.code:'FS_FAILED',phase,'Public cache operation failed; check local paths, file access, free space and file locks; previous manifest preserved.');}
 /** Operator-only. Importing this module performs no network or environment access. */
-export async function fetchSupporters({token,limit=10000,fetchImpl=fetch,sleepImpl=sleep,now=Date.now}={}){
+export async function fetchSupporters({token,limit=10000,fetchImpl=fetch,sleepImpl=sleep,now=Date.now,onProgress=()=>{}}={}){
   if(typeof token!=='string'||!token.trim())throw failure('input','TOKEN_REQUIRED','configuration','TWITCASTING_ACCESS_TOKEN is required.');
   token=token.trim();
   if(token.length>4096||/[\s\u0000-\u001f\u007f]/.test(token))throw failure('input','TOKEN_FORMAT_INVALID','configuration','Access token format is invalid; copy only the token value, without a Bearer prefix or embedded whitespace.');
   if(!Number.isInteger(limit)||limit<1||limit>10000)throw failure('input','INVALID_LIMIT','configuration','Limit must be 1–10000.');
-  let lastRequest=null;const unique=new Map();let offset=0;let partial=true;
+  let lastRequest=null;const unique=new Map();let offset=0,reportedTotal=null,endConfirmed=false,pages=0;
+  const pageBudget=Math.min(500,Math.ceil(limit/20)+2);
   async function request(url){
     for(let attempt=0;attempt<3;attempt++){
       const clock=now();if(lastRequest!==null)await sleepImpl(Math.max(2100-(clock-lastRequest),0));
@@ -42,18 +44,30 @@ export async function fetchSupporters({token,limit=10000,fetchImpl=fetch,sleepIm
       return payload;
     }
   }
-  while(offset<limit){
+  while(offset<limit&&pages<pageBudget){
     const pageSize=Math.min(20,limit-offset);
     const url=new URL(API);url.searchParams.set('offset',String(offset));url.searchParams.set('limit',String(pageSize));url.searchParams.set('sort','new');
     const payload=await request(url.href);
+    pages++;
     if(!Array.isArray(payload?.supporters)||payload.supporters.length>pageSize)throw failure('schema','INVALID_RESPONSE','response','Unexpected API response schema; check API compatibility. No cache changed.',offset);
     let cache;try{cache=normalizeCache({channel:TARGET,supporters:payload.supporters});}catch(error){throw failure('schema','INVALID_SUPPORTERS','response','Invalid supporter schema or ID; check API compatibility. No cache changed.',offset,supporterValidationDetails(error));}
     for(const person of cache.supporters)unique.set(person.id,person);
-    offset+=payload.supporters.length;
-    if(payload.supporters.length<pageSize){partial=false;break;}
+    if(Number.isSafeInteger(payload.total)&&payload.total>=0)reportedTotal=Math.max(reportedTotal??0,payload.total);
+    onProgress({offset,requested:pageSize,returned:payload.supporters.length,unique:unique.size,reportedTotal});
+    // A short page is not EOF. Advance by visible rows to avoid skipping
+    // records under variable-page semantics; dedupe any overlap from filtering.
+    // Empty gaps still advance by the requested span. Total is only a hint.
+    if(payload.supporters.length===0&&(reportedTotal===null||offset>=reportedTotal)){endConfirmed=true;break;}
+    offset+=payload.supporters.length||pageSize;
   }
   if(!unique.size)throw failure('schema','EMPTY_SUPPORTERS','response','API returned no supporters; existing cache preserved.',offset);
-  try{return normalizeCache({version:1,channel:TARGET,demo:false,fetchedAt:new Date(now()).toISOString(),partial,supporters:[...unique.values()]});}catch{throw failure('schema','INVALID_CACHE','response','Invalid collected cache schema; existing cache preserved.',offset);}
+  const reportedTotalMismatch=reportedTotal!==null&&unique.size!==reportedTotal;
+  const partial=!endConfirmed||reportedTotalMismatch;
+  try{
+    const cache=normalizeCache({version:1,channel:TARGET,demo:false,fetchedAt:new Date(now()).toISOString(),partial,supporters:[...unique.values()]});
+    collectionSummaries.set(cache,{endConfirmed,reportedTotal,reportedTotalMismatch});
+    return cache;
+  }catch{throw failure('schema','INVALID_CACHE','response','Invalid collected cache schema; existing cache preserved.',offset);}
 }
 export async function writePublicCache(cache,{directory=new URL('../data/',import.meta.url),io={readFile,writeFile,rename,unlink,mkdir},nonce=String(Date.now())}={}){
   let clean;try{clean=normalizeCache(cache,{expectedChannel:TARGET});}catch{throw failure('schema','INVALID_CACHE','cache-validation','Invalid cache schema; existing cache preserved.');}
@@ -85,9 +99,17 @@ export async function writePublicCache(cache,{directory=new URL('../data/',impor
   }
   return filename;
 }
-export async function syncSupporters(options={}){const cache=await fetchSupporters(options);const filename=await writePublicCache(cache,options);return {filename,count:cache.supporters.length,partial:cache.partial};}
+export async function syncSupporters(options={}){const cache=await fetchSupporters(options);const filename=await writePublicCache(cache,options);return {filename,count:cache.supporters.length,partial:cache.partial,...collectionSummaries.get(cache)};}
 export async function runSync({options={},syncImpl=syncSupporters,log=console.log,errorLog=console.error}={}){
-  try{const result=await syncImpl(options);log(`Public cache ready: ${result.count} supporters; ${result.partial?'PARTIAL':'complete response'}; data/${result.filename}`);return 0;}
+  try{
+    const result=await syncImpl({...options,onProgress:progress=>{
+      log(`Sync page: offset=${progress.offset} requested=${progress.requested} returned=${progress.returned} unique=${progress.unique} reportedTotal=${progress.reportedTotal??'UNKNOWN'}`);
+      options.onProgress?.(progress);
+    }});
+    const status=result.endConfirmed?'API_END_CONFIRMED':result.endConfirmed===false?'CAP_REACHED':'COVERAGE_UNCONFIRMED';
+    log(`Public cache ready: ${result.count} supporters; ${result.partial?'PARTIAL':'API_END_ONLY'}; ${status}; reportedTotal=${result.reportedTotal??'UNKNOWN'}; ${result.reportedTotalMismatch?'REPORTED_TOTAL_MISMATCH':'REPORTED_TOTAL_NO_MISMATCH'}; data/${result.filename}`);
+    return 0;
+  }
   catch(error){errorLog(formatSyncError(error));return 1;}
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){

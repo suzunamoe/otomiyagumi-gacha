@@ -1,11 +1,11 @@
 import test from 'node:test';import assert from 'node:assert/strict';import {mkdtemp,readFile,writeFile,readdir,rm} from 'node:fs/promises';import os from 'node:os';import path from 'node:path';import {pathToFileURL} from 'node:url';
 import {fetchSupporters,writePublicCache,syncSupporters,runSync} from '../scripts/sync-supporters.mjs';
 const rows=(count,start=0)=>Array.from({length:count},(_,i)=>({id:`p${start+i}`,name:`架空${i}`,image:'https://example.test/a.png'}));
-const response=(supporters,status=200)=>({ok:status>=200&&status<300,status,json:async()=>({supporters})});
+const response=(supporters,status=200,total)=>({ok:status>=200&&status<300,status,json:async()=>({supporters,...(total===undefined?{}:{total})})});
 test('mocked pagination uses official request shape, >=2100ms start spacing, dedupe',async()=>{
- let clock=0;const times=[],urls=[],queue=[response(rows(20)),response([rows(1)[0],...rows(2,20)])];
+ let clock=0;const times=[],urls=[],queue=[response(rows(20)),response([rows(1)[0],...rows(2,20)]),response([])];
  const cache=await fetchSupporters({token:'FAKE_TEST_ONLY',limit:100,now:()=>clock,sleepImpl:async ms=>{clock+=ms;},fetchImpl:async(url,init)=>{times.push(clock);urls.push(new URL(url));assert.equal(init.headers['X-Api-Version'],'2.0');assert.equal(init.headers.Authorization,'Bearer FAKE_TEST_ONLY');return queue.shift();}});
- assert.equal(cache.supporters.length,22);assert.equal(cache.partial,false);assert.deepEqual(times,[0,2100]);assert.equal(urls[1].searchParams.get('offset'),'20');assert.equal(urls[0].searchParams.get('sort'),'new');
+ assert.equal(cache.supporters.length,22);assert.equal(cache.partial,false);assert.deepEqual(times,[0,2100,4200]);assert.equal(urls[1].searchParams.get('offset'),'20');assert.equal(urls[2].searchParams.get('offset'),'23');assert.equal(urls[0].searchParams.get('sort'),'new');
 });
 test('cap is visibly partial; 429 retries bounded and auth failure never retries',async()=>{
  let clock=0,calls=0;const times=[];
@@ -100,10 +100,72 @@ test('mocked provider-prefixed supporters produce an exact sanitized public cach
  let calls=0;
  const io={readFile:async()=>manifest,mkdir:async()=>{},writeFile:async(url,text)=>writes.set(String(url),text),rename:async(from,to)=>{writes.set(String(to),writes.get(String(from)));writes.delete(String(from));},unlink:async()=>{}};
  const supporters=[{id:'c:fake.user',name:'',screen_id:'display'},{id:'f:架空ユーザー',name:null}];
- const result=await syncSupporters({token:'FAKE',nonce:'prefixed-test',io,fetchImpl:async()=>{calls++;return response(supporters);}});
- assert.equal(calls,1);assert.equal(result.count,2);
+ const result=await syncSupporters({token:'FAKE',nonce:'prefixed-test',io,sleepImpl:noWait,fetchImpl:async()=>{calls++;return response(calls===1?supporters:[]);}});
+ assert.equal(calls,2);assert.equal(result.count,2);
  const published=JSON.parse([...writes.entries()].find(([url])=>url.endsWith('/lillil_0-prefixed-test.json'))[1]);
  assert.deepEqual(published.supporters.map(({id,name})=>({id,name})),[{id:'c:fake.user',name:'display'},{id:'f:架空ユーザー',name:'f:架空ユーザー'}]);
+});
+
+test('short interior pages preserve every ID under visible-list and filtered-position semantics',async()=>{
+ for(const mode of ['visible','filtered']){
+  const offsets=[],progress=[],source=rows(mode==='visible'?78:80);
+  const expected=mode==='visible'?source:source.filter((_,i)=>i!==42&&i!==43);
+  const cache=await fetchSupporters({token:secretMarker,limit:100,sleepImpl:noWait,onProgress:page=>progress.push(page),fetchImpl:async url=>{
+   const params=new URL(url).searchParams,offset=Number(params.get('offset')),requested=Number(params.get('limit'));offsets.push(offset);
+   const page=mode==='visible'?source.slice(offset,offset+Math.min(requested,offset===40?18:20)):source.slice(offset,offset+requested).filter(person=>person.id!=='p42'&&person.id!=='p43');
+   return response(page,200,source.length);
+  }});
+  assert.deepEqual(offsets,mode==='visible'?[0,20,40,58,78]:[0,20,40,58,78,80]);
+  assert.deepEqual(cache.supporters.map(person=>person.id),expected.map(person=>person.id));assert.equal(cache.partial,mode==='filtered');
+  assert.deepEqual(progress[2],{offset:40,requested:20,returned:18,unique:58,reportedTotal:source.length});
+  assert.equal(JSON.stringify(progress).includes(secretMarker),false);
+ }
+});
+
+test('empty interior gaps continue to the largest safe reported total',async()=>{
+ const offsets=[],queue=[response(rows(20),200,60),response([],200,20),response(rows(20,20),200,40),response([],200,60)];
+ const cache=await fetchSupporters({token:'FAKE',limit:100,sleepImpl:noWait,fetchImpl:async url=>{offsets.push(Number(new URL(url).searchParams.get('offset')));return queue.shift();}});
+ assert.deepEqual(offsets,[0,20,40,60]);assert.equal(cache.supporters.length,40);assert.equal(cache.partial,true);
+});
+
+test('cap, repeated pages and gaps remain bounded and partial',async()=>{
+ for(const mode of ['short','repeat','gap']){
+  const offsets=[];
+  const cache=await fetchSupporters({token:'FAKE',limit:100,sleepImpl:noWait,fetchImpl:async url=>{
+   const params=new URL(url).searchParams,offset=Number(params.get('offset')),requested=Number(params.get('limit'));offsets.push(offset);
+   return response(mode==='gap'&&offset>0?[]:rows(Math.min(requested,mode==='short'&&offset===40?18:20),mode==='repeat'?0:offset),200,5200);
+  }});
+  assert.deepEqual(offsets,mode==='short'?[0,20,40,58,78,98]:[0,20,40,60,80]);assert.equal(cache.partial,true);
+ }
+ let calls=0;
+ const cache=await fetchSupporters({token:'FAKE',sleepImpl:noWait,fetchImpl:async()=>{calls++;return response(rows(1),200,Number.MAX_SAFE_INTEGER);}});
+ assert.equal(calls,500);assert.equal(cache.supporters.length,1);assert.equal(cache.partial,true);
+ calls=0;
+ const small=await fetchSupporters({token:'FAKE',limit:100,sleepImpl:noWait,fetchImpl:async()=>{calls++;return response(rows(1),200,5200);}});
+ assert.equal(calls,7);assert.equal(small.partial,true);
+});
+
+test('unsafe or absent reported totals cannot prevent empty-page termination',async()=>{
+ for(const total of [undefined,-1,1.5,'5200',Number.MAX_SAFE_INTEGER+1,secretMarker]){
+  let calls=0;
+  const cache=await fetchSupporters({token:'FAKE',sleepImpl:noWait,fetchImpl:async()=>response(++calls===1?rows(2):[],200,total)});
+  assert.equal(calls,2);assert.equal(cache.partial,false);
+ }
+});
+
+test('operator progress and end summaries distinguish cap and reported-total mismatch safely',async()=>{
+ for(const [total,limit,expected] of [[2,100,'API_END_CONFIRMED'],[40,100,'API_END_CONFIRMED'],[5200,100,'CAP_REACHED']]){
+  const logs=[],writes=new Map();let calls=0;
+  const io={readFile:async()=>JSON.stringify({channels:[{id:'lillil_0',name:'test',cache:null}]}),mkdir:async()=>{},writeFile:async(url,text)=>writes.set(String(url),text),rename:async()=>{},unlink:async()=>{}};
+  const exitCode=await runSync({options:{token:secretMarker,nonce:'summary-test',limit,io,sleepImpl:noWait,fetchImpl:async()=>response(++calls===1?rows(2):[],200,total)},log:line=>logs.push(line)});
+  assert.equal(exitCode,0);assert.equal(logs.join('\n').includes(secretMarker),false);assert.equal(logs.join('\n').includes('complete response'),false);
+  const summary=logs.at(-1);assert.ok(summary.includes(expected));assert.ok(summary.includes(`reportedTotal=${total}`));
+  assert.ok(summary.includes(total===2?'API_END_ONLY':'PARTIAL'));
+  assert.ok(summary.includes(total===2?'REPORTED_TOTAL_NO_MISMATCH':'REPORTED_TOTAL_MISMATCH'));
+  assert.ok(logs[0].includes('offset=0 requested=20 returned=2 unique=2'));
+  const published=JSON.parse([...writes.entries()].find(([url])=>url.endsWith('/lillil_0-summary-test.json.tmp'))[1]);
+  assert.equal(published.partial,total!==2);assert.equal('reportedTotal' in published,false);
+ }
 });
 
 test('schema diagnostics report only a fixed field and page-relative row number',async()=>{
